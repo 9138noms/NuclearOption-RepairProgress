@@ -8,7 +8,7 @@ using System.Reflection;
 
 namespace RepairProgress
 {
-    [BepInPlugin("com.noms.repairprogress", "Repair Progress", "1.0.0")]
+    [BepInPlugin("com.noms.repairprogress", "Repair Progress", "1.2.0")]
     public class Plugin : BaseUnityPlugin
     {
         internal static ManualLogSource Log;
@@ -26,7 +26,7 @@ namespace RepairProgress
             helperGo.hideFlags = HideFlags.HideAndDontSave;
             helperGo.AddComponent<RPFrameHelper>();
 
-            Log.LogInfo("Repair Progress v1.0.0 loaded - F9 to toggle");
+            Log.LogInfo("Repair Progress v1.2.0 loaded - F9 to toggle");
         }
     }
 
@@ -68,7 +68,10 @@ namespace RepairProgress
             var toRemove = new List<Building>();
             foreach (var kvp in activeRepairs)
             {
-                if (kvp.Key == null || now - kvp.Value.lastSeenTime > 2f || !kvp.Key.needsRepair)
+                // Use health instead of needsRepair — needsRepair is a plain bool set
+                // only on the server and not synced, so on MP clients it stays at its
+                // default and would drop every entry immediately.
+                if (kvp.Key == null || now - kvp.Value.lastSeenTime > 2f || CalculateHealth(kvp.Key) >= 0.999f)
                     toRemove.Add(kvp.Key);
             }
             foreach (var k in toRemove)
@@ -99,6 +102,12 @@ namespace RepairProgress
         private int frameCounter;
         private static FieldInfo repairerUnitToRepairField;
         private static bool reflectionInit;
+
+        // Health-delta detection path for MP clients.
+        // Building.Repair is [Server] and Repairer.unitToRepair isn't synced, so
+        // the Harmony postfix and ScanRepairers never see anything on a non-host
+        // client. Part hitpoints ARE synced, so a positive delta means repair.
+        private readonly Dictionary<Building, float> lastHealth = new Dictionary<Building, float>();
 
         // Cached textures
         private Texture2D bgTex;
@@ -140,8 +149,39 @@ namespace RepairProgress
             {
                 InitReflection();
                 ScanRepairers();
+                ScanHealthDeltas();
                 RepairTracker.Cleanup();
             }
+        }
+
+        private void ScanHealthDeltas()
+        {
+            try
+            {
+                var buildings = UnityEngine.Object.FindObjectsOfType<Building>();
+                var seen = new HashSet<Building>();
+                foreach (var b in buildings)
+                {
+                    if (b == null) continue;
+                    seen.Add(b);
+                    float h = RepairTracker.CalculateHealth(b);
+                    if (lastHealth.TryGetValue(b, out float prev))
+                    {
+                        // Epsilon avoids false positives from part hitpoint resync jitter.
+                        if (h > prev + 0.0005f && h < 0.999f)
+                            RepairTracker.RecordRepair(b);
+                    }
+                    lastHealth[b] = h;
+                }
+                if (lastHealth.Count > seen.Count)
+                {
+                    var stale = new List<Building>();
+                    foreach (var k in lastHealth.Keys)
+                        if (k == null || !seen.Contains(k)) stale.Add(k);
+                    foreach (var k in stale) lastHealth.Remove(k);
+                }
+            }
+            catch { }
         }
 
         private void ScanRepairers()

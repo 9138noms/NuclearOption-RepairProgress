@@ -1,3 +1,4 @@
+using System.Linq;
 using BepInEx;
 using BepInEx.Logging;
 using HarmonyLib;
@@ -158,7 +159,10 @@ namespace RepairProgress
         {
             try
             {
-                var buildings = UnityEngine.Object.FindObjectsOfType<Building>();
+                var buildings = (MissionManager.IsRunning
+                ? UnitRegistry.allUnits.OfType<Building>().Where(u => u != null && u.gameObject.activeInHierarchy &&
+                    (u.hideFlags & HideFlags.DontSave) == 0).OrderBy(u => u.GetInstanceID()).ToArray()
+                : UnityEngine.Object.FindObjectsOfType<Building>());
                 var seen = new HashSet<Building>();
                 foreach (var b in buildings)
                 {

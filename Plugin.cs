@@ -5,6 +5,7 @@ using UnityEngine;
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Linq;
 
 namespace RepairProgress
 {
@@ -27,6 +28,28 @@ namespace RepairProgress
             helperGo.AddComponent<RPFrameHelper>();
 
             Log.LogInfo("Repair Progress v1.2.0 loaded - F9 to toggle");
+        }
+    }
+
+    // Awake tracks later spawns; one seed includes components that predate the plugin.
+    [HarmonyPatch(typeof(Repairer), "Awake")]
+    internal static class RepairerIndex
+    {
+        static readonly HashSet<Repairer> entries = new HashSet<Repairer>();
+        static bool seeded;
+        static void Postfix(Repairer __instance) { if (__instance != null) entries.Add(__instance); }
+        internal static Repairer[] Snapshot()
+        {
+            if (!MissionManager.IsRunning) return UnityEngine.Object.FindObjectsOfType<Repairer>();
+            if (!seeded)
+            {
+                foreach (var item in Resources.FindObjectsOfTypeAll<Repairer>())
+                    if (item != null && item.gameObject.scene.IsValid()) entries.Add(item);
+                seeded = true;
+            }
+            entries.RemoveWhere(item => item == null);
+            return entries.Where(item => item.gameObject.activeInHierarchy && (item.hideFlags & HideFlags.DontSave) == 0)
+                .OrderBy(item => item.GetInstanceID()).ToArray();
         }
     }
 
@@ -190,7 +213,7 @@ namespace RepairProgress
 
             try
             {
-                var repairers = UnityEngine.Object.FindObjectsOfType<Repairer>();
+                var repairers = RepairerIndex.Snapshot();
                 foreach (var r in repairers)
                 {
                     if (r == null) continue;
